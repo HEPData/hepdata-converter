@@ -81,6 +81,64 @@ class YAMLParserSingleTableTestSuite(WriterTestSuite):
         self.assertEqual(parsed, parser.parse(yaml_path))
         self.assertNotEqual(parsed, all_tables)
 
+
+class YAMLParserDependentPaddingTestSuite(WriterTestSuite):
+    def test_pads_shorter_dependent_variables(self):
+        import yaml
+        with open(os.path.join(self.current_tmp, 'submission.yaml'), 'w') as f:
+            yaml.safe_dump({
+                'name': 'Table 1',
+                'description': 'Unequal dependent lengths',
+                'data_file': 'data.yaml',
+                'keywords': [],
+            }, f)
+        with open(os.path.join(self.current_tmp, 'data.yaml'), 'w') as f:
+            yaml.safe_dump({
+                'independent_variables': [
+                    {'header': {'name': 'X'}, 'values': [{'value': 1}, {'value': 2}, {'value': 3}]},
+                ],
+                'dependent_variables': [
+                    {'header': {'name': 'Y1'}, 'values': [{'value': 10}, {'value': 20}]},
+                    {'header': {'name': 'Y2'}, 'values': [{'value': 30}]},
+                ],
+            }, f)
+
+        parser = hepdata_converter.parsers.Parser.get_concrete_class('yaml')(validator_schema_version='0.1.0')
+        parsed = parser.parse(self.current_tmp)
+        table = parsed.tables[0]
+        self.assertEqual(
+            table.dependent_variables[0]['values'],
+            [{'value': 10}, {'value': 20}, {'value': ''}],
+        )
+        self.assertEqual(
+            table.dependent_variables[1]['values'],
+            [{'value': 30}, {'value': ''}, {'value': ''}],
+        )
+
+    def test_does_not_pad_when_independent_lengths_differ(self):
+        import yaml
+        with open(os.path.join(self.current_tmp, 'submission.yaml'), 'w') as f:
+            yaml.safe_dump({
+                'name': 'Table 1',
+                'description': 'Unequal independent lengths',
+                'data_file': 'data.yaml',
+                'keywords': [],
+            }, f)
+        with open(os.path.join(self.current_tmp, 'data.yaml'), 'w') as f:
+            yaml.safe_dump({
+                'independent_variables': [
+                    {'header': {'name': 'X1'}, 'values': [{'value': 1}, {'value': 2}]},
+                    {'header': {'name': 'X2'}, 'values': [{'value': 3}]},
+                ],
+                'dependent_variables': [
+                    {'header': {'name': 'Y1'}, 'values': [{'value': 10}]},
+                ],
+            }, f)
+
+        parser = hepdata_converter.parsers.Parser.get_concrete_class('yaml')(validator_schema_version='0.1.0')
+        parsed = parser.parse(self.current_tmp)
+        self.assertEqual(parsed.tables[0].dependent_variables[0]['values'], [{'value': 10}])
+
     @insert_path('yaml_full')
     def test_writer_without_table_option_gets_all_tables(self, yaml_path):
         # the yaml writer has no 'table' option and has to write all tables

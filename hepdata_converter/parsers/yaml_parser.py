@@ -59,6 +59,20 @@ class YAML(Parser):
                 ['%s: %s' % (key, ' | '.join([e.message for e in val])) for
                  key, val in list(message_dict.items())])
 
+    @staticmethod
+    def _pad_dependent_values(table_data):
+        """Pad shorter dependent_variables with empty values when independent_variables share one length."""
+        indep_vars = table_data.get('independent_variables') or []
+        dep_vars = table_data.get('dependent_variables') or []
+        indep_lengths = {len(var.get('values') or []) for var in indep_vars}
+        if len(indep_lengths) != 1:
+            return
+        expected_len = next(iter(indep_lengths))
+        for var in dep_vars:
+            values = var.get('values')
+            if isinstance(values, list) and len(values) < expected_len:
+                values.extend({'value': ''} for _ in range(expected_len - len(values)))
+
     def parse(self, data_in, *args, **kwargs):
         """
         :param data_in: path to submission.yaml
@@ -129,6 +143,8 @@ class YAML(Parser):
                         "Data file (%s) did not pass validation: %s" %
                         (table_filepath, self._pretty_print_errors(
                             data_file_validator.get_messages())))
+
+                self._pad_dependent_values(table_data)
 
                 index = index + 1
                 table = Table(index=index, metadata=submission_data[i],
