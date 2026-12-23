@@ -3,6 +3,7 @@ import os
 import hepdata_converter
 from hepdata_converter.testsuite import insert_path, insert_paths
 from hepdata_converter.testsuite.test_writer import WriterTestSuite
+from hepdata_converter.writers.root_writer import TGraph2DErrorsClass
 import ROOT
 
 __author__ = 'Michał Szostak'
@@ -103,3 +104,68 @@ class ROOTWriterTestSuite(WriterTestSuite):
         hepdata_converter.convert(yaml_inf_path, output_file_path,
                                   options={'output_format': 'root'})
         pass
+
+    def test_tgraph2derrors_symmetry_check(self):
+        def make_vars(x0_vals, x1_vals, y_vals):
+            return (
+                [
+                    {'header': {'name': 'X'}, 'values': x0_vals},
+                    {'header': {'name': 'Y'}, 'values': x1_vals},
+                ],
+                {'header': {'name': 'Z'}, 'values': y_vals},
+            )
+
+        sym_x0 = [
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+        ]
+        sym_x1 = [
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+        ]
+        sym_y = [
+            {'value': 1.0, 'errors': [{'symerror': 0.1}]},
+            {'value': 2.0, 'errors': [{'asymerror': {'plus': 0.2, 'minus': -0.2}}]},
+            {'value': 3.0, 'errors': [{'symerror': 0.3}]},
+        ]
+
+        # Symmetric errors (including floating-point rounding differences < 1e-15) create a TGraph2DErrors.
+        objs = TGraph2DErrorsClass(*make_vars(sym_x0, sym_x1, sym_y), 0).create_objects()
+        self.assertEqual(len(objs), 1)
+        self.assertIsInstance(objs[0], ROOT.TGraph2DErrors)
+        self.assertEqual(objs[0].GetName(), 'Graph2D_y1')
+        self.assertEqual(objs[0].GetN(), 3)
+
+        # Asymmetric y error with |minus| > plus must be rejected.
+        asym_y_minus = [
+            {'value': 1.0, 'errors': [{'asymerror': {'plus': 0.1, 'minus': -0.5}}]},
+            {'value': 2.0, 'errors': [{'symerror': 0.2}]},
+            {'value': 3.0, 'errors': [{'symerror': 0.3}]},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, sym_x1, asym_y_minus), 0).create_objects(), [])
+
+        # Asymmetric y error with plus > |minus| must be rejected.
+        asym_y_plus = [
+            {'value': 1.0, 'errors': [{'asymerror': {'plus': 0.5, 'minus': -0.1}}]},
+            {'value': 2.0, 'errors': [{'symerror': 0.2}]},
+            {'value': 3.0, 'errors': [{'symerror': 0.3}]},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, sym_x1, asym_y_plus), 0).create_objects(), [])
+
+        # Asymmetric x[0] error with xerr_minus > xerr_plus must be rejected.
+        asym_x0 = [
+            {'low': 0.0, 'value': 0.8, 'high': 1.0},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(asym_x0, sym_x1, sym_y), 0).create_objects(), [])
+
+        # Asymmetric x[1] error with xerr_minus > xerr_plus must be rejected.
+        asym_x1 = [
+            {'low': 0.0, 'value': 0.8, 'high': 1.0},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, asym_x1, sym_y), 0).create_objects(), [])
