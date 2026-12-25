@@ -155,17 +155,33 @@ class ROOTWriterTestSuite(WriterTestSuite):
         self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, sym_x1, asym_y_plus), 0).create_objects(), [])
 
         # Asymmetric x[0] error with xerr_minus > xerr_plus must be rejected.
-        asym_x0 = [
+        asym_x0_minus = [
             {'low': 0.0, 'value': 0.8, 'high': 1.0},
             {'low': 1.1, 'value': 1.2, 'high': 1.3},
             {'low': 0.1, 'value': 0.2, 'high': 0.3},
         ]
-        self.assertEqual(TGraph2DErrorsClass(*make_vars(asym_x0, sym_x1, sym_y), 0).create_objects(), [])
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(asym_x0_minus, sym_x1, sym_y), 0).create_objects(), [])
+
+        # Asymmetric x[0] error with xerr_plus > xerr_minus must be rejected.
+        asym_x0_plus = [
+            {'low': 0.0, 'value': 0.2, 'high': 1.0},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(asym_x0_plus, sym_x1, sym_y), 0).create_objects(), [])
 
         # Asymmetric x[1] error with xerr_minus > xerr_plus must be rejected.
-        asym_x1 = [
+        asym_x1_minus = [
             {'low': 0.0, 'value': 0.8, 'high': 1.0},
             {'low': 0.1, 'value': 0.2, 'high': 0.3},
             {'low': 1.1, 'value': 1.2, 'high': 1.3},
         ]
-        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, asym_x1, sym_y), 0).create_objects(), [])
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, asym_x1_minus, sym_y), 0).create_objects(), [])
+
+        # Asymmetric x[1] error with xerr_plus > xerr_minus must be rejected.
+        asym_x1_plus = [
+            {'low': 0.0, 'value': 0.2, 'high': 1.0},
+            {'low': 0.1, 'value': 0.2, 'high': 0.3},
+            {'low': 1.1, 'value': 1.2, 'high': 1.3},
+        ]
+        self.assertEqual(TGraph2DErrorsClass(*make_vars(sym_x0, asym_x1_plus, sym_y), 0).create_objects(), [])
