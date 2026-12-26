@@ -16,6 +16,60 @@ class CSVWriterTestCase(WriterTestSuite):
         super(CSVWriterTestCase, self).setUp()
         self.submission_filepath = submission_filepath
 
+    def test_qualifiers_follow_their_dependent_columns(self):
+        submission = Path(self.current_tmp)
+        (submission / 'submission.yaml').write_text(yaml.safe_dump({
+            'name': 'Table 1', 'description': 'Different selections',
+            'data_file': 'data.yaml', 'keywords': [],
+        }))
+        (submission / 'data.yaml').write_text(yaml.safe_dump({
+            'independent_variables': [
+                {'header': {'name': 'X'}, 'values': [{'low': 0, 'high': 1}]},
+                {'header': {'name': 'Z'}, 'values': [{'value': 2}]},
+            ],
+            'dependent_variables': [
+                {'header': {'name': 'A'}, 'values': [{'value': 3}],
+                 'qualifiers': [{'name': 'CUT', 'units': 'GeV', 'value': 0}]},
+                {'header': {'name': 'B'},
+                 'values': [{'value': 4, 'errors': [{'symerror': 1}]}]},
+                {'header': {'name': 'C'}, 'values': [{'value': 5}],
+                 'qualifiers': [{'name': 'CUT', 'units': 'GeV', 'value': 10},
+                                {'name': 'REGION, LAB', 'value': 'central, forward'},
+                                {'name': 'REGION, LAB', 'value': 'backward'}]},
+            ],
+        }))
+        for packed in (True, False):
+            with self.subTest(packed=packed):
+                result = convert(str(submission), options={
+                    'output_format': 'csv', 'table': 'Table 1', 'pack': packed,
+                })
+                rows = [row for row in csv.reader(result.splitlines())
+                        if row and row[0] in ('#: CUT [GeV]', '#: REGION, LAB')]
+                if packed:
+                    self.assertEqual(rows, [
+                        ['#: CUT [GeV]', '', '', '', '0', '', '', '', '10'],
+                        ['#: REGION, LAB', '', '', '', '', '', '', '', 'central, forward'],
+                        ['#: REGION, LAB', '', '', '', '', '', '', '', 'backward'],
+                    ])
+                else:
+                    self.assertEqual(rows, [
+                        ['#: CUT [GeV]', '', '', '', '0'],
+                        ['#: CUT [GeV]', '', '', '', '10'],
+                        ['#: REGION, LAB', '', '', '', 'central, forward'],
+                        ['#: REGION, LAB', '', '', '', 'backward'],
+                    ])
+
+    @insert_path('yaml_no_independent')
+    def test_qualifiers_without_independent_columns(self, submission):
+        result = convert(submission, options={
+            'output_format': 'csv', 'table': 'yy_xs', 'pack': True,
+            'validator_schema_version': '0.1.0',
+        })
+        row = next(row for row in csv.reader(result.splitlines())
+                   if row and row[0] == '#: Custom Rivet identifier')
+        self.assertEqual(row[:7], ['#: Custom Rivet identifier', 'yy_xs',
+                                   '', '', '', '', 'yy_xs_SHERPA'])
+
     def test_missing_dependent_values(self):
         submission = Path(self.current_tmp)
         (submission / 'submission.yaml').write_text(yaml.safe_dump({

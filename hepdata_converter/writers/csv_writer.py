@@ -1,4 +1,4 @@
-import copy
+from collections import Counter
 import csv
 from hepdata_converter.common import Option
 from hepdata_converter.writers.array_writer import ArrayWriter
@@ -44,78 +44,40 @@ class CSV(ArrayWriter):
             data_out.write(f"#: keyword {keyword['name']}: {' | '.join([str(val) for val in keyword.get('values', [])])}\n")
 
     def _write_table(self, data_out, table):
-        if self.pack:
-            self._write_packed_data(data_out, table)
-        else:
-            self._write_unpacked_data(data_out, table)
-
-    def _write_csv_data(self, output, qualifiers, qualifiers_marks, headers, data):
-
-            lineterminator = '\n'
-            self._write_qualifiers(output, qualifiers, qualifiers_marks, self.separator, lineterminator)
-
-            # Use defaults of quotechar='"' and quoting=csv.QUOTE_MINIMAL instead of previous quotechar="'" and quoting=csv.QUOTE_NONNUMERIC.
-            csv_writer = csv.writer(output, delimiter=self.separator, lineterminator=lineterminator)
-            csv_writer.writerow(headers)
-
-            for i in range(len(data[0])):
-                csv_writer.writerow([str(data[j][i]) for j in range(len(data))])
-
-            return csv_writer
-
-    @classmethod
-    def _write_qualifiers(cls, writer, qualifiers, qualifiers_marks, field_separator, newline):
-        for qualifier_key in qualifiers:
-            row = []
-            i = 0
-            for qualifier in qualifiers[qualifier_key]:
-                for i in range(i, len(qualifiers_marks)):
-                    if qualifiers_marks[i]:
-                        row.append(qualifier)
-                        i += 1
-                        break
-                    else:
-                        row.append(None)
-            writer.write(str(field_separator.join([str(val) if val is not None else '' for val in
-                                                       ['#: ' + qualifier_key] + row]) + newline).replace('utf8', 'replace'))
-
-    def _write_packed_data(self, data_out, table):
-        """This is kind of legacy function - this functionality may be useful for some people, so even though
-        now the default of writing CSV is writing unpacked data (divided by independent variable) this method is
-        still available and accessible if ```pack``` flag is specified in Writer's options
-
-        :param output: output file like object to which data will be written
-        :param table: input table
-        :type table: hepdata_converter.parsers.Table
-        """
         headers = []
         data = []
-        qualifiers_marks = []
-        qualifiers = {}
-
-        self._extract_independent_variables(table, headers, data, qualifiers_marks)
-
-        for dependent_variable in table.dependent_variables:
-            self._parse_dependent_variable(dependent_variable, headers, qualifiers, qualifiers_marks, data)
-
+        self._extract_independent_variables(table, headers, data)
         self._write_metadata(data_out, table)
-        self._write_csv_data(data_out, qualifiers, qualifiers_marks, headers, data)
 
-    def _write_unpacked_data(self, output, table):
-        headers_original = []
-        data_original = []
-        qualifiers_marks_original = []
+        if self.pack:
+            self._write_csv_data(data_out, headers, data, table.dependent_variables)
+        else:
+            for variable in table.dependent_variables:
+                self._write_csv_data(data_out, list(headers), list(data), [variable])
+                data_out.write('\n')
 
-        self._extract_independent_variables(table, headers_original, data_original, qualifiers_marks_original)
+    def _write_csv_data(self, output, headers, data, dependent_variables):
+        # The qualifier name occupies the first independent column. If there
+        # are no independent variables, reserve a separate field for the name.
+        offset = 0 if headers else 1
+        qualifiers = {}
+        for variable in dependent_variables:
+            column = len(headers) + offset
+            # A repeated qualifier needs its own row, not the next variable's column.
+            occurrences = Counter()
+            for qualifier in variable.get('qualifiers', []):
+                name = qualifier['name']
+                if 'units' in qualifier:
+                    name += ' [%s]' % qualifier['units']
+                row = qualifiers.setdefault((name, occurrences[name]), ['#: ' + name])
+                row.extend([''] * (column - len(row)))
+                row.append(qualifier['value'])
+                occurrences[name] += 1
 
-        self._write_metadata(output, table)
+            self._parse_dependent_variable(variable, headers, data)
 
-        for dependent_variable in table.dependent_variables:
-            qualifiers = {}
-            # make a copy of the original list
-            headers = list(headers_original)
-            data = list(data_original)
-            qualifiers_marks = copy.deepcopy(qualifiers_marks_original)
-            self._parse_dependent_variable(dependent_variable, headers, qualifiers, qualifiers_marks, data)
-            self._write_csv_data(output, qualifiers, qualifiers_marks, headers, data)
-            output.write('\n')
+        csv_writer = csv.writer(output, delimiter=self.separator, lineterminator='\n')
+        csv_writer.writerows(qualifiers.values())
+        csv_writer.writerow(headers)
+        for i in range(len(data[0])):
+            csv_writer.writerow([str(column[i]) for column in data])

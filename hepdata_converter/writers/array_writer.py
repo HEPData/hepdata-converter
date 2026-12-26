@@ -318,7 +318,7 @@ class ArrayWriter(Writer, metaclass=abc.ABCMeta):
                 data_out.close()
 
     @classmethod
-    def _extract_independent_variables(cls, table, headers, data, qualifiers_marks):
+    def _extract_independent_variables(cls, table, headers, data):
         for independent_variable in table.independent_variables:
             name = str(independent_variable['header']['name'])
             if 'units' in independent_variable['header']:
@@ -347,18 +347,14 @@ class ArrayWriter(Writer, metaclass=abc.ABCMeta):
                 data.append(x_data_high)
                 header = headers[-1]
                 headers.append(header + ' LOW')
-                qualifiers_marks.append(False)
                 headers.append(header + ' HIGH')
-                qualifiers_marks.append(False)
 
     @classmethod
-    def _parse_dependent_variable(cls, dependent_variable, headers, qualifiers, qualifiers_marks, data):
+    def _parse_dependent_variable(cls, dependent_variable, headers, data):
         units = ''
         if 'units' in dependent_variable['header']:
             units = ' [%s]' % dependent_variable['header']['units']
         headers.append(str(dependent_variable['header']['name'] + units))
-
-        qualifiers_marks.append(True)
 
         # peek at first value and create empty lists
         y_order = []
@@ -375,9 +371,7 @@ class ArrayWriter(Writer, metaclass=abc.ABCMeta):
                 label = error.get('label', 'error')
                 if label + '_plus' not in y_data:
                     headers.append(label + ' +')
-                    qualifiers_marks.append(False)
                     headers.append(label + ' -')
-                    qualifiers_marks.append(False)
                     plus = []
                     y_data[label + '_plus'] = plus
                     y_order.append(plus)
@@ -426,12 +420,3 @@ class ArrayWriter(Writer, metaclass=abc.ABCMeta):
 
         for entry in y_order:
             data.append(entry)
-
-        for qualifier in dependent_variable.get('qualifiers', []):
-            units = ''
-            if 'units' in qualifier:
-                units = ' [%s]' % qualifier['units']
-            name = qualifier['name'] + units
-            if name not in qualifiers:
-                qualifiers[name] = []
-            qualifiers[name].append(qualifier['value'])
