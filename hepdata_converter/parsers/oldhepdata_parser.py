@@ -290,7 +290,7 @@ class OldHEPData(Parser):
                         # extract energy if SQRT(S) is one of the 'x' variables
                         xheader = self.current_table.data['independent_variables'][xy_mapping[i]]['header']
                         units = xheader.get('units')
-                        if xheader['name'].startswith('SQRT(S)') and units and units.lower() in ('gev'):
+                        if xheader['name'].startswith('SQRT(S)') and units and units.lower() == 'gev':
                             for energy in list(single_element.values()):
                                 try:
                                     energy = float(energy)
@@ -538,7 +538,7 @@ class OldHEPData(Parser):
             list.append(xheader)
 
             # extract energy if SQRT(S) is one of the qualifiers
-            if name.startswith('SQRT(S)') and units and units.lower() in ('gev'):
+            if name.startswith('SQRT(S)') and units and units.lower() == 'gev':
                 energies = re.split(' TO ', xheader['value'], flags=re.I)
                 for energy in energies:
                     try:

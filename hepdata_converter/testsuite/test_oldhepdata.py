@@ -12,6 +12,11 @@ class OldHEPDataTestSuite(WriterTestSuite):
     These are mostly class tests, and unit tests
     """
 
+    sqrt_s_units = (
+        (None, []), ('GeV', [7000.0]), ('GEV', [7000.0]), ('gev', [7000.0]),
+        ('g', []), ('e', []), ('v', []), ('Ge', []), ('ev', []), ('TeV', []),
+    )
+
     @insert_data_as_file('oldhepdata/sample.input')
     @insert_path('oldhepdata/yaml')
     def test_parse_submission(self, oldhepdata_file, yaml_path):
@@ -23,8 +28,9 @@ class OldHEPDataTestSuite(WriterTestSuite):
         self.assertEqual(yaml_parsed_data, oldhepdata_parsed_data)
 
     def test_sqrt_s_qualifier(self):
-        for suffix, energies in [('', []), (' IN GeV', [7000.0])]:
-            with self.subTest(suffix=suffix):
+        for units, energies in self.sqrt_s_units:
+            with self.subTest(units=units):
+                suffix = f' IN {units}' if units else ''
                 data = io.StringIO(
                     "*dataset:\n"
                     f"*qual: SQRT(S){suffix} : 7000\n"
@@ -32,14 +38,15 @@ class OldHEPDataTestSuite(WriterTestSuite):
                 )
                 table = OldHEPData().parse(data).tables[0]
                 qualifier = {'name': 'SQRT(S)', 'value': '7000'}
-                if suffix:
-                    qualifier['units'] = 'GeV'
+                if units:
+                    qualifier['units'] = units
                 self.assertEqual(table.dependent_variables[0]['qualifiers'], [qualifier])
                 self.assertEqual(table.energies, energies)
 
     def test_sqrt_s_header(self):
-        for suffix, energies in [('', []), (' IN GeV', [7000.0])]:
-            with self.subTest(suffix=suffix):
+        for units, energies in self.sqrt_s_units:
+            with self.subTest(units=units):
+                suffix = f' IN {units}' if units else ''
                 data = io.StringIO(
                     "*dataset:\n"
                     f"*xheader: SQRT(S){suffix}\n"
@@ -47,8 +54,8 @@ class OldHEPDataTestSuite(WriterTestSuite):
                 )
                 table = OldHEPData().parse(data).tables[0]
                 header = {'name': 'SQRT(S)'}
-                if suffix:
-                    header['units'] = 'GeV'
+                if units:
+                    header['units'] = units
                 self.assertEqual(table.independent_variables[0]['header'], header)
                 self.assertEqual(table.energies, energies)
 
