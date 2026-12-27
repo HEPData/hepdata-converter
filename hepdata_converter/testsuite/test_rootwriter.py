@@ -1,8 +1,11 @@
 # -*- encoding: utf-8 -*-
 import os
+from itertools import product
 import hepdata_converter
+from hepdata_converter.parsers import ParsedData, Table
 from hepdata_converter.testsuite import insert_path, insert_paths
 from hepdata_converter.testsuite.test_writer import WriterTestSuite
+from hepdata_converter.writers.root_writer import ROOT as ROOTWriter
 from hepdata_converter.writers.root_writer import TGraph2DErrorsClass
 import ROOT
 
@@ -104,6 +107,84 @@ class ROOTWriterTestSuite(WriterTestSuite):
         hepdata_converter.convert(yaml_inf_path, output_file_path,
                                   options={'output_format': 'root'})
         pass
+
+    @insert_path('yaml/ins1413748')
+    def test_inclusive_bin_keeps_only_graph(self, submission):
+        # Table 17 reports three mass bins followed by their inclusive result.
+        output = os.path.join(self.current_tmp, 'inclusive.root')
+        hepdata_converter.convert(submission, output, options={'output_format': 'root', 'table': 'Table 17'})
+        with ROOT.TFile.Open(output) as f:
+            table = f.GetDirectory('Table 17')
+            self.assertEqual([key.GetName() for key in table.GetListOfKeys()], ['Graph1D_y1'])
+            graph = table.Get('Graph1D_y1')
+            self.assertEqual(graph.GetN(), 4)
+            self.assertEqual([graph.GetY()[i] for i in range(4)], [-0.0475, 0.1082, 0.2834, 0.0955])
+
+    def _write_root_table(self, table):
+        output = os.path.join(self.current_tmp, 'bins.root')
+        ROOTWriter().write(ParsedData({}, [table]), output)
+        return ROOT.TFile.Open(output)
+
+    def _write_binned_table(self, axes, *columns):
+        table = Table(index=1)
+        for name, bins in zip('XYZ', axes):
+            table.independent_variables.append({
+                'header': {'name': name},
+                'values': [{'low': low, 'high': high} for low, high in bins],
+            })
+        for values in columns:
+            table.dependent_variables.append({
+                'header': {'name': 'Y'},
+                'values': [{'value': value, 'errors': [{'symerror': 1}]} for value in values],
+            })
+        return self._write_root_table(table)
+
+    def test_graph_with_nonnumeric_bin_limit(self):
+        table = Table(index=1)
+        table.independent_variables.append({
+            'header': {'name': 'X'},
+            'values': [{'low': 0, 'high': '.inf', 'value': 0.5, 'errors': [{'symerror': 0.25}]}],
+        })
+        table.dependent_variables.append({'header': {'name': 'Y'}, 'values': [{'value': 7}]})
+        with self._write_root_table(table) as f:
+            self.assertFalse(f.Get('Table 1/Hist1D_y1'))
+            graph = f.Get('Table 1/Graph1D_y1')
+            self.assertEqual(graph.GetX()[0], 0.5)
+            self.assertEqual(graph.GetY()[0], 7)
+            self.assertEqual(graph.GetEXhigh()[0], 0.25)
+
+    def test_overlapping_bins_on_one_axis(self):
+        disjoint = [(0, 1), (1, 2)]
+        overlap = [(1, 3), (0, 2)]
+        same = [(0, 1), (0, 1)]
+        for axes in ([overlap], [disjoint, overlap], [disjoint, disjoint, overlap], [same], [same, same]):
+            dim = len(axes)
+            with self.subTest(axes=axes), self._write_binned_table(axes, [7, 11]) as f:
+                table = f.GetDirectory('Table 1')
+                graphs = [f'Graph{dim}D_y1'] if dim < 3 else []
+                self.assertEqual([key.GetName() for key in table.GetListOfKeys()], graphs)
+                if graphs:
+                    self.assertEqual(table.Get(graphs[0]).GetN(), 2)
+
+    def test_unordered_grid_with_repeated_axis_bins(self):
+        for dim in (1, 2, 3):
+            cells = list(product([(1, 2), (0, 1)], repeat=dim))
+            values = range(1, len(cells) + 1)
+            with self.subTest(dim=dim), self._write_binned_table(zip(*cells), values) as f:
+                hist = f.Get(f'Table 1/Hist{dim}D_y1')
+                errors = f.Get(f'Table 1/Hist{dim}D_y1_e1')
+                for cell, value in zip(cells, values):
+                    indices = [low + 1 for low, high in cell]
+                    self.assertEqual(hist.GetBinContent(*indices), value)
+                    self.assertEqual(errors.GetBinContent(*indices), 1)
+
+    def test_overlap_ignores_missing_measurements_per_column(self):
+        axes = [[(0, 2), (1, 3)]]
+        with self._write_binned_table(axes, [7, 11], [0, '']) as f:
+            self.assertFalse(f.Get('Table 1/Hist1D_y1'))
+            self.assertEqual(f.Get('Table 1/Hist1D_y2').GetNbinsX(), 1)
+            self.assertEqual(f.Get('Table 1/Hist1D_y2_e1').GetBinContent(1), 1)
+            self.assertEqual(f.Get('Table 1/Graph1D_y2').GetN(), 1)
 
     def test_tgraph2derrors_symmetry_check(self):
         def make_vars(x0_vals, x1_vals, y_vals):

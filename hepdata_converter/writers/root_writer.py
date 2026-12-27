@@ -38,6 +38,31 @@ class THFRootClass(ObjectWrapper, metaclass=abc.ABCMeta):
             return True
         return False
 
+    def _can_fill_histogram(self, is_number_list):
+        # Repeated bins on one axis are normal in a grid, but filling the same
+        # cell twice would add the two measurements.
+        cells = set()
+        axes = [variable['values'] for variable in self.independent_variables]
+        for numeric, *row in zip(is_number_list, *axes):
+            if not numeric:
+                continue
+            try:
+                cell = tuple((float(x['low']), float(x['high'])) for x in row)
+            except (TypeError, ValueError, OverflowError):
+                # Graphs can still use explicit points and errors without numeric limits.
+                return False
+            if cell in cells:
+                return False
+            cells.add(cell)
+
+        for i in range(self.dim):
+            previous_high = -math.inf
+            for low, high in sorted({cell[i] for cell in cells}):
+                if low < previous_high:
+                    return False
+                previous_high = high
+        return True
+
     def _create_empty_hist(self, dependent_var_title, index, yval):
 
         is_number_list = self.is_number_var(self.dependent_variable)
@@ -165,14 +190,16 @@ class THFRootClass(ObjectWrapper, metaclass=abc.ABCMeta):
         return hist
 
     def create_objects(self):
+        is_number_list = self.is_number_var(self.dependent_variable)
+        if not self._can_fill_histogram(is_number_list):
+            return []
+
         self.calculate_total_errors()
 
         error_hists = []
         error_labels = {}
         error_indices = {}
         index = 0
-
-        is_number_list = self.is_number_var(self.dependent_variable)
 
         for i, value in enumerate(self.dependent_variable.get('values', [])):
 
