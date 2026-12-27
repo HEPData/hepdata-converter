@@ -153,6 +153,14 @@ class ROOTWriterTestSuite(WriterTestSuite):
             self.assertEqual(graph.GetY()[0], 7)
             self.assertEqual(graph.GetEXhigh()[0], 0.25)
 
+    def test_nonpositive_bin_width_keeps_only_graph(self):
+        for bins in ([(0, 0), (0, 1)], [(0, 1), (1, 0)]):
+            with self.subTest(bins=bins), self._write_binned_table([bins], [7, 11]) as f:
+                table = f.GetDirectory('Table 1')
+                self.assertEqual([key.GetName() for key in table.GetListOfKeys()], ['Graph1D_y1'])
+                graph = table.Get('Graph1D_y1')
+                self.assertEqual([graph.GetY()[i] for i in range(graph.GetN())], [7, 11])
+
     def test_overlapping_bins_on_one_axis(self):
         disjoint = [(0, 1), (1, 2)]
         overlap = [(1, 3), (0, 2)]

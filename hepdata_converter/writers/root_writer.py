@@ -58,7 +58,7 @@ class THFRootClass(ObjectWrapper, metaclass=abc.ABCMeta):
         for i in range(self.dim):
             previous_high = -math.inf
             for low, high in sorted({cell[i] for cell in cells}):
-                if low < previous_high:
+                if not previous_high <= low < high:
                     return False
                 previous_high = high
         return True
