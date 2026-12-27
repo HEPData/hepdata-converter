@@ -1,3 +1,5 @@
+import io
+
 import hepdata_converter
 from hepdata_converter.parsers import yaml_parser
 from hepdata_converter.parsers.oldhepdata_parser import OldHEPData
@@ -19,6 +21,36 @@ class OldHEPDataTestSuite(WriterTestSuite):
         yaml_parsed_data = yaml_p.parse(yaml_path)
 
         self.assertEqual(yaml_parsed_data, oldhepdata_parsed_data)
+
+    def test_sqrt_s_qualifier(self):
+        for suffix, energies in [('', []), (' IN GeV', [7000.0])]:
+            with self.subTest(suffix=suffix):
+                data = io.StringIO(
+                    "*dataset:\n"
+                    f"*qual: SQRT(S){suffix} : 7000\n"
+                    "*xheader: X\n*yheader: Y\n*data: x : y\n1; 2;\n*dataend:\n"
+                )
+                table = OldHEPData().parse(data).tables[0]
+                qualifier = {'name': 'SQRT(S)', 'value': '7000'}
+                if suffix:
+                    qualifier['units'] = 'GeV'
+                self.assertEqual(table.dependent_variables[0]['qualifiers'], [qualifier])
+                self.assertEqual(table.energies, energies)
+
+    def test_sqrt_s_header(self):
+        for suffix, energies in [('', []), (' IN GeV', [7000.0])]:
+            with self.subTest(suffix=suffix):
+                data = io.StringIO(
+                    "*dataset:\n"
+                    f"*xheader: SQRT(S){suffix}\n"
+                    "*yheader: Y\n*data: x : y\n7000; 2;\n*dataend:\n"
+                )
+                table = OldHEPData().parse(data).tables[0]
+                header = {'name': 'SQRT(S)'}
+                if suffix:
+                    header['units'] = 'GeV'
+                self.assertEqual(table.independent_variables[0]['header'], header)
+                self.assertEqual(table.energies, energies)
 
     @insert_path('oldhepdata/sample.input')
     @insert_path('oldhepdata/yaml')
