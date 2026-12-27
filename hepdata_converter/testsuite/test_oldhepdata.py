@@ -1,3 +1,5 @@
+import io
+
 import hepdata_converter
 from hepdata_converter.parsers import yaml_parser
 from hepdata_converter.parsers.oldhepdata_parser import OldHEPData
@@ -10,6 +12,11 @@ class OldHEPDataTestSuite(WriterTestSuite):
     These are mostly class tests, and unit tests
     """
 
+    sqrt_s_units = (
+        (None, []), ('GeV', [7000.0]), ('GEV', [7000.0]), ('gev', [7000.0]),
+        ('g', []), ('e', []), ('v', []), ('Ge', []), ('ev', []), ('TeV', []),
+    )
+
     @insert_data_as_file('oldhepdata/sample.input')
     @insert_path('oldhepdata/yaml')
     def test_parse_submission(self, oldhepdata_file, yaml_path):
@@ -19,6 +26,38 @@ class OldHEPDataTestSuite(WriterTestSuite):
         yaml_parsed_data = yaml_p.parse(yaml_path)
 
         self.assertEqual(yaml_parsed_data, oldhepdata_parsed_data)
+
+    def test_sqrt_s_qualifier(self):
+        for units, energies in self.sqrt_s_units:
+            with self.subTest(units=units):
+                suffix = f' IN {units}' if units else ''
+                data = io.StringIO(
+                    "*dataset:\n"
+                    f"*qual: SQRT(S){suffix} : 7000\n"
+                    "*xheader: X\n*yheader: Y\n*data: x : y\n1; 2;\n*dataend:\n"
+                )
+                table = OldHEPData().parse(data).tables[0]
+                qualifier = {'name': 'SQRT(S)', 'value': '7000'}
+                if units:
+                    qualifier['units'] = units
+                self.assertEqual(table.dependent_variables[0]['qualifiers'], [qualifier])
+                self.assertEqual(table.energies, energies)
+
+    def test_sqrt_s_header(self):
+        for units, energies in self.sqrt_s_units:
+            with self.subTest(units=units):
+                suffix = f' IN {units}' if units else ''
+                data = io.StringIO(
+                    "*dataset:\n"
+                    f"*xheader: SQRT(S){suffix}\n"
+                    "*yheader: Y\n*data: x : y\n7000; 2;\n*dataend:\n"
+                )
+                table = OldHEPData().parse(data).tables[0]
+                header = {'name': 'SQRT(S)'}
+                if units:
+                    header['units'] = units
+                self.assertEqual(table.independent_variables[0]['header'], header)
+                self.assertEqual(table.energies, energies)
 
     @insert_path('oldhepdata/sample.input')
     @insert_path('oldhepdata/yaml')
