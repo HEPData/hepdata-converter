@@ -658,9 +658,13 @@ class YODA(ArrayWriter):
         axes = wrapper.independent_variable_map
         variable = wrapper.dependent_variable
         extra = set()
+        lone_flow = False
         if len(axes) == 1:
             bins = axes[0]['values']
             active = [i for i, keep in enumerate(wrapper.is_number_var(variable)) if keep]
+            if len(active) == 1:
+                interval = bins[active[0]]
+                lone_flow = interval.get('low') == -math.inf or interval.get('high') == math.inf
             if all(isinstance(bins[i].get(key), (float, int))
                    for i in active for key in ('low', 'high')):
                 # Earliest finish retains the most non-overlapping components.
@@ -678,7 +682,7 @@ class YODA(ArrayWriter):
                         end = high
                         if low == -math.inf:
                             underflow = high
-        if not extra:
+        if not extra and not lone_flow:
             estimate, = wrapper.create_objects()
             if not wrapper.omitted_rows:
                 return [('', estimate)] if estimate is not None else []

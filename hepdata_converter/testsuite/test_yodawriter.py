@@ -598,6 +598,8 @@ class YODAWriterTestSuite(WriterTestSuite):
     def test_split_inclusive_and_opposite_flows(self):
         for fmt, ext in [('yoda', '.yoda'), ('yodah5', '.yoda.h5')]:
             for bounds, suffixes in [
+                ([(5, math.inf)], ['']),
+                ([(-math.inf, -5)], ['']),
                 ([(0, 1), (1, 2), (0, math.inf)], ['', '', '-row3']),
                 ([(0, 1), (1, 2), (-math.inf, 2)], ['', '', '-row3']),
                 ([(-math.inf, 1), (1, math.inf), (0, 2)], ['', '-row2', '-row3']),
@@ -606,7 +608,7 @@ class YODAWriterTestSuite(WriterTestSuite):
                     path = os.path.join(self.current_tmp, 'flows' + ext)
                     axis = {'values': [{'low': a, 'high': b} for a, b in bounds]}
                     ys = {'values': [{'value': value, 'errors': [{'label': 'stat', 'symerror': 1}]}
-                                     for value in (10, 20, 30)]}
+                                     for value in (10, 20, 30)[:len(bounds)]]}
                     table = Table(index=1, data={'independent_variables': [axis], 'dependent_variables': [ys]})
                     Writer.get_concrete_class(fmt)(yoda_split_overlaps=True).write(ParsedData({}, [table]), path)
                     objects = self._read_yoda(path)
