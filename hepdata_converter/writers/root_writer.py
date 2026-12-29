@@ -284,7 +284,7 @@ class THFRootClass(ObjectWrapper, metaclass=abc.ABCMeta):
                 if x['high'] not in xval[i]:
                     xval[i].append(x['high'])
 
-        if not any(xval):
+        if not all(xval):
             return []
 
         try:
@@ -414,6 +414,7 @@ class ROOT(ArrayWriter):
         self.extension = 'root'
 
     def _write_table(self, data_out, table):
+        table = self._prepare_plot_table(table, 'root')
         data_out.mkdir(table.name.replace('/','-').replace('$', '').replace('\\',''))
         data_out.cd(table.name.replace('/','-').replace('$', '').replace('\\',''))
 
