@@ -1,6 +1,8 @@
 import logging
-from math import sqrt
+from copy import deepcopy
+from math import isclose, isfinite, sqrt
 import os
+import re
 from hepdata_converter.common import Option
 from hepdata_converter.writers import Writer
 import abc
@@ -8,6 +10,109 @@ from hepdata_converter.writers.utils import error_value_processor
 
 logging.basicConfig()
 log = logging.getLogger(__name__)
+
+_NUMBER = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+_BIN_RANGE = re.compile(rf'\s*({_NUMBER})\s*-\s*({_NUMBER})\s*')
+
+
+class _SymmetricBin(dict):
+    """A range string converted for a ROOT graph with one error per axis."""
+
+
+def _legacy_bin_ranges(values):
+    """Only interpret ranges if every entry on this axis describes a bin."""
+    bins = {}
+    for i, entry in enumerate(values):
+        value = entry.get('value')
+        if 'low' in entry and 'high' in entry:
+            if not all(isinstance(entry[k], (int, float)) for k in ('low', 'high')):
+                return {}
+            if isinstance(value, str) and not re.fullmatch(_NUMBER, value.strip()):
+                return {}
+            continue
+        if 'low' in entry or 'high' in entry or not isinstance(value, str):
+            return {}
+        match = _BIN_RANGE.fullmatch(value)
+        if not match:
+            return {}
+        low, high = map(float, match.groups())
+        if not isfinite(high - low) or low >= high:
+            return {}
+        bins[i] = dict(entry, low=low, high=high)
+        del bins[i]['value']
+    return bins
+
+
+def _bin_coordinate(entry, scatter):
+    value = entry.get('value')
+    if 'low' in entry and 'high' in entry:
+        if not scatter:
+            return entry['low'], entry['high']
+        if 'value' not in entry:
+            value = entry['low'] + (entry['high'] - entry['low']) * 0.5
+    try:
+        # Use the printed scatter coordinate so that repeated "nan" labels compare equal.
+        return f'{float(value) or 0.0:.6e}'
+    except (TypeError, ValueError, OverflowError):
+        return str(value).replace('\n', ' ')
+
+
+def _disjoint_bins(values, graph_bins=None):
+    """Check both the ROOT fill coordinates and the edges written by YODA."""
+    intervals = {}
+    reconstructed = {}
+    for i, entry in enumerate(values):
+        low, high = entry.get('low'), entry.get('high')
+        if not isinstance(low, (float, int)) or not isinstance(high, (float, int)):
+            return False
+        try:
+            if not low < high or not isfinite(high - low):
+                return False
+            center = float(entry['value']) if 'value' in entry else low + (high - low) * 0.5
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not low <= center < high:
+            return False
+        # ROOT uses the exact half-width only for converted ranges. Even an
+        # implicit midpoint in an explicit bin can round far enough to
+        # suppress the whole TGraph2DErrors. Keep that mixed axis labelled.
+        if graph_bins and i not in graph_bins:
+            if 'errors' in entry or abs((center - low) - (high - center)) > 1e-15:
+                return False
+        # YODA reconstructs edges from the errors, then rounds them for the text file.
+        for edge, restored in ((low, center - (center - low)), (high, center + (high - center))):
+            # Both reconstructions of a shared edge must agree with each other.
+            left, right = reconstructed.get(edge, (edge, edge))
+            left, right = min(left, restored), max(right, restored)
+            if not isclose(left, right) or f'{edge:.6e}' != f'{restored:.6e}':
+                return False
+            reconstructed[edge] = (left, right)
+        if not float(f'{low:.6e}') <= center < float(f'{high:.6e}'):
+            return False
+        intervals.setdefault((low, high), []).append(center)
+    # ROOT adds 10% on each side of a graph. Check the full padded span
+    # so rounding the histogram bin width cannot overflow the axis either.
+    if reconstructed:
+        xmin, xmax = float(min(reconstructed)), float(max(reconstructed))
+        margin = (xmax - xmin) * 0.1
+        if not isfinite((xmax + margin) - (xmin - margin)):
+            return False
+    previous_high = -float('inf')
+    for (low, high), centers in sorted(intervals.items()):
+        if previous_high > low:
+            return False
+        # YODA can use either reconstruction of a shared edge. Even a
+        # one-ulp shift must not put an explicit point in its neighbor's bin.
+        if any(not reconstructed[low][1] <= x < reconstructed[high][0] for x in centers):
+            return False
+        for left, right in ((previous_high, low), (low, high)):
+            if left == right or left == -float('inf'):
+                continue
+            if isclose(reconstructed[left][1], reconstructed[right][0]) or f'{left:.6e}' == f'{right:.6e}':
+                return False
+        previous_high = high
+    return True
+
 
 class ObjectWrapper(object, metaclass=abc.ABCMeta):
     accept_alphanumeric = True
@@ -135,6 +240,38 @@ class ObjectFactory(object):
 
 class ArrayWriter(Writer, metaclass=abc.ABCMeta):
     @staticmethod
+    def _prepare_plot_table(table, output_format):
+        """Keep legacy range conversion local to ROOT and YODA text exports."""
+        axes = table.independent_variables
+        updates = [_legacy_bin_ranges(axis['values']) for axis in axes]
+        if not any(updates):
+            return table
+
+        # An overlap on a different axis can merge two rows after replacing labels.
+        result = deepcopy(table)
+        coordinates = []
+        symmetric = output_format == 'root' and len(axes) == 2
+        for axis, bins in zip(axes, updates):
+            values = [bins.get(i, entry) for i, entry in enumerate(axis['values'])]
+            if any('low' in v or 'high' in v for v in values):
+                if not _disjoint_bins(values, bins if symmetric else None):
+                    if len(bins) != len(values):
+                        return result
+                    # This entire axis can stay categorical without changing the other axes.
+                    bins.clear()
+                    values = axis['values']
+            coordinates.append([_bin_coordinate(entry, output_format == 'yoda1') for entry in values])
+
+        # Filling a cell twice would sum measurements in ROOT or discard one in YODA.
+        cells = list(zip(*coordinates))
+        if len(set(cells)) != len(cells):
+            return result
+        for axis, bins in zip(result.independent_variables, updates):
+            for i, entry in bins.items():
+                axis['values'][i] = _SymmetricBin(entry) if symmetric else entry
+        return result
+
+    @staticmethod
     def process_error_labels(value):
         """ Process the error labels of a dependent variable 'value' to ensure uniqueness. """
 
@@ -233,10 +370,16 @@ class ArrayWriter(Writer, metaclass=abc.ABCMeta):
                         min_errs.append(float('inf'))
                         max_errs.append(float('inf'))
                 else:
-                    middle_val = (entry['high'] - entry['low']) * 0.5 + entry['low']
+                    half_width = (entry['high'] - entry['low']) * 0.5
+                    middle_val = half_width + entry['low']
                     values.append(middle_val)
-                    min_errs.append(middle_val - entry['low'])
-                    max_errs.append(entry['high'] - middle_val)
+                    # Avoid spurious asymmetry from a rounded midpoint only for converted ranges.
+                    if for_tgraph and isinstance(entry, _SymmetricBin):
+                        min_errs.append(half_width)
+                        max_errs.append(half_width)
+                    else:
+                        min_errs.append(middle_val - entry['low'])
+                        max_errs.append(entry['high'] - middle_val)
 
 
     @classmethod

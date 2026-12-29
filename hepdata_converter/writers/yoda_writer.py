@@ -1,3 +1,5 @@
+from bisect import bisect_right
+
 from hepdata_converter.common import Option
 from hepdata_converter.writers.array_writer import ArrayWriter, ObjectWrapper, ObjectFactory
 import yoda, yaml, math, re
@@ -17,6 +19,21 @@ def _pattern_check(name, patterns, unpatterns):
         if any(re.compile(patt).search(name) for patt in unpatterns):
             return False
     return True
+
+
+def _axis_label(x, minus=0, plus=0):
+    return f'{x - minus} - {x + plus}' if minus and plus else str(x).replace('\n', ' ')
+
+
+class _RangeAxis(dict):
+    """A converted text axis with the original labels for custom-parser rows."""
+
+    def __init__(self, axis, original):
+        super().__init__(axis)
+        self.labels = [_axis_label(v['value']) if 'low' not in v else None for v in original['values']]
+        # Percentage errors require numeric centers on the working copy.
+        ObjectWrapper.is_number_var(self)
+
 
 class EstimateYodaClass(ObjectWrapper):
     dim = -1
@@ -52,6 +69,26 @@ class EstimateYodaClass(ObjectWrapper):
             errDn = vals['dn']
             estimate.setErr([errDn, errUp], label)
 
+    def _range_labels(self, dim, edges, cells):
+        """Keep numeric bins unless YODA would merge rows or print duplicate edges."""
+        axis = self.independent_variable_map[dim]
+        active = self.is_number_var(self.dependent_variable)
+        labels = [label for label, keep in zip(axis.labels, active) if keep]
+        centers = self.xval[dim]
+        for i, x in enumerate(centers):
+            if labels[i] is None:
+                labels[i] = _axis_label(x, self.xerr_minus[dim][i], self.xerr_plus[dim][i])
+
+        if (all(edges[0] <= x < edges[-1] for x in centers)
+                and len({f'{e:.6e}' for e in edges}) == len(edges)
+                and len(set(zip(cells, labels, centers))) == len(set(cells))):
+            return None
+
+        # Distinct centers can have the same error envelope.
+        if len(set(zip(labels, centers))) > len(set(labels)):
+            labels = [f'{x} ({label})' for x, label in zip(centers, labels)]
+        return labels
+
     def _create_estimate(self):
 
         if not len(self.yval):
@@ -64,6 +101,8 @@ class EstimateYodaClass(ObjectWrapper):
             self._set_error_breakdown(0, rtn)
             return rtn
 
+        range_dims = [d for d, axis in enumerate(self.independent_variable_map) if isinstance(axis, _RangeAxis)]
+        coordinates = []
         # Check whether axis type is continuous (float) or discrete (int, string).
         # Keep track of bin edges and, for continuous axes, of visible bin range.
         isCAxis = [ ]; isIntAxis = [ ]; edges = [ ]; visRange = { }
@@ -78,6 +117,7 @@ class EstimateYodaClass(ObjectWrapper):
             isIntAxis.append( allInt )
             # construct edges only from relevant subset for given "y"
             thisaxis = [ ]
+            points = []
             for i in range(len(self.yval)):
                 if isCAxis[-1]:
                     try:
@@ -106,10 +146,28 @@ class EstimateYodaClass(ObjectWrapper):
                     v = self.xval[dim_i][i]
                     m = self.xerr_minus[dim_i][i]
                     p = self.xerr_plus[dim_i][i]
-                    edge = '{0} - {1}'.format(v-m, v+p) if m and p else str(v).replace('\n', ' ')
+                    edge = _axis_label(v, m, p)
                     if edge not in thisaxis:
                         thisaxis.append(edge)
-            edges.append(sorted(thisaxis) if isCAxis[-1] else thisaxis)
+                if range_dims and not isCAxis[-1]:
+                    points.append(edge)
+            if isCAxis[-1]:
+                thisaxis.sort()
+                if range_dims:
+                    points = [bisect_right(thisaxis, x) for x in visRange[dim_i]]
+            if range_dims:
+                coordinates.append(points)
+            edges.append(thisaxis)
+
+        # A repeated bin on one axis is safe if a sibling separates the rows.
+        fallback_labels = {}
+        cells = list(zip(*coordinates))
+        for dim in range_dims:
+            labels = self._range_labels(dim, edges[dim], cells)
+            if labels is not None:
+                fallback_labels[dim] = labels
+                visRange.pop(dim, None)
+                edges[dim] = list(dict.fromkeys(labels))
         # make BinnedEstimate
         rtn = self.get_estimate_cls()(*edges)
         # mask potential gaps in binning
@@ -138,7 +196,9 @@ class EstimateYodaClass(ObjectWrapper):
                 v = self.xval[dim_i][i]
                 m = self.xerr_minus[dim_i][i]
                 p = self.xerr_plus[dim_i][i]
-                if isCAxis[dim_i]:
+                if dim_i in fallback_labels:
+                    edges.append(fallback_labels[dim_i][i])
+                elif isCAxis[dim_i]:
                     try:
                         v = float(v)
                     except ValueError:
@@ -153,8 +213,7 @@ class EstimateYodaClass(ObjectWrapper):
                 elif isIntAxis[dim_i]:
                     edges.append(int(v))
                 else:
-                    newedge = '{0} - {1}'.format(v-m, v+p) if m and p else str(v).replace('\n', ' ')
-                    edges.append(newedge)
+                    edges.append(_axis_label(v, m, p))
             # calculate global index
             idx = rtn.indexAt(*edges)
             # prevent overwriting of previous Estimates
@@ -228,6 +287,17 @@ class YODA(ArrayWriter):
         if not res:
             return []
 
+        # Keep HDF5 labels intact. YODA 2.1.1 can fail to read numeric
+        # bins with multiple error sources from its own HDF5 output.
+        if self.extension == 'yoda':
+            original = table
+            table = self._prepare_plot_table(table, 'yoda')
+            if table is not original and any('errors' in v for axis in table.independent_variables
+                                             for v in axis['values']):
+                for i, axis in enumerate(table.independent_variables):
+                    source = original.independent_variables[i]
+                    if any('low' in new and 'low' not in old for new, old in zip(axis['values'], source['values'])):
+                        table.independent_variables[i] = _RangeAxis(axis, source)
         estimates = []
         if self.hepdata_doi:
             table_doi = 'doi:' + self.hepdata_doi + '/t' + table_num

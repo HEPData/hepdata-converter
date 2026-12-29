@@ -109,6 +109,7 @@ class YODA1(ArrayWriter):
             outputs.append(data_out)
 
     def _write_table(self, data_out, table):
+        table = self._prepare_plot_table(table, 'yoda1')
         # if any non-numeric independent variables, use bins of unit width and centred on integers (1, 2, 3, etc.)
         for ii, independent_variable in enumerate(table.independent_variables):
             if False in ObjectWrapper.is_number_var(independent_variable):
